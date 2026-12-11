@@ -6,6 +6,7 @@ import { buildAiRequestBody, DEEPSEEK_IMAGE_LIMITATION, isDeepSeekProvider, isIm
 import { getIntegrationSecret } from "../_shared/integration-secrets.ts";
 import { persistImageSource } from "../_shared/image-storage.ts";
 import { callStructuredAi } from "../_shared/structured-ai.ts";
+import { firecrawlError, firecrawlUrl } from "../_shared/firecrawl.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -228,7 +229,7 @@ async function searchEbayMulti(
   const results = await Promise.allSettled(
     queries.map(async (query) => {
       try {
-        const resp = await fetch("https://api.firecrawl.dev/v1/search", {
+        const resp = await fetch(firecrawlUrl("/search"), {
           method: "POST",
           headers: {
             "Authorization": `Bearer ${FIRECRAWL_API_KEY}`,
@@ -241,7 +242,11 @@ async function searchEbayMulti(
           }),
         });
         const data = await resp.json();
-        if (resp.ok && data.success && data.data) {
+        if (!resp.ok) {
+          console.error(`Firecrawl search failed for query "${query}":`, firecrawlError(resp, data));
+          return [];
+        }
+        if (data.success && data.data) {
           return data.data.map((r: Record<string, unknown>) => ({
             title: String(r.title || (r.metadata as Record<string, unknown> | undefined)?.title || ""),
             markdown: String(r.markdown || r.description || ""),
@@ -295,7 +300,7 @@ async function searchMarketMulti(
   const results = await Promise.allSettled(
     searches.map(async ({ source, query }) => {
       try {
-        const resp = await fetch("https://api.firecrawl.dev/v1/search", {
+        const resp = await fetch(firecrawlUrl("/search"), {
           method: "POST",
           headers: {
             "Authorization": `Bearer ${FIRECRAWL_API_KEY}`,
@@ -308,7 +313,11 @@ async function searchMarketMulti(
           }),
         });
         const data = await resp.json();
-        if (!resp.ok || !data.success || !Array.isArray(data.data)) return [];
+        if (!resp.ok) {
+          console.error(`Firecrawl market search failed for ${source}:`, firecrawlError(resp, data));
+          return [];
+        }
+        if (!data.success || !Array.isArray(data.data)) return [];
         return data.data.map((result: Record<string, unknown>) => ({
           source,
           title: String(result.title || (result.metadata as Record<string, unknown> | undefined)?.title || ""),
@@ -563,7 +572,7 @@ serve(async (req) => {
 
       if (FIRECRAWL_API_KEY) {
         try {
-          const fcResp = await fetch("https://api.firecrawl.dev/v1/scrape", {
+          const fcResp = await fetch(firecrawlUrl("/scrape"), {
             method: "POST",
             headers: {
               "Authorization": `Bearer ${FIRECRAWL_API_KEY}`,
@@ -576,6 +585,9 @@ serve(async (req) => {
             }),
           });
           const fcData = await fcResp.json();
+          if (!fcResp.ok) {
+            throw new Error(firecrawlError(fcResp, fcData));
+          }
           if (fcResp.ok && fcData.success) {
             scrapedContent = (fcData.data?.markdown || fcData.markdown || "").substring(0, 8000);
             scrapedTitle = fcData.data?.metadata?.title || fcData.metadata?.title || "";

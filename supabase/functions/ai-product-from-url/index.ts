@@ -3,6 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { callAi, loadAiConfig } from "../_shared/ai-provider.ts";
 import { getIntegrationSecret } from "../_shared/integration-secrets.ts";
+import { firecrawlError, firecrawlUrl } from "../_shared/firecrawl.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -92,12 +93,15 @@ serve(async (req) => {
       if (!firecrawlKey) {
         return new Response(JSON.stringify({ success: false, code: "FIRECRAWL_NOT_CONFIGURED", error: "Configura FIRECRAWL_API_KEY para leer una URL real. Sin extracción no se inventan datos del producto." }), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       }
-      const scrapeResponse = await fetch("https://api.firecrawl.dev/v1/scrape", {
+      const scrapeResponse = await fetch(firecrawlUrl("/scrape"), {
         method: "POST",
         headers: { Authorization: `Bearer ${firecrawlKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ url: String(url).trim(), formats: ["markdown"], onlyMainContent: true }),
       });
       const scrapeData = await scrapeResponse.json();
+      if (!scrapeResponse.ok) {
+        console.error("Firecrawl URL import failed:", firecrawlError(scrapeResponse, scrapeData));
+      }
       sourceContent = sanitizeForPrompt(String(scrapeData.data?.markdown || scrapeData.markdown || "")).substring(0, 8000);
       sourceTitle = sanitizeForPrompt(String(scrapeData.data?.metadata?.title || scrapeData.metadata?.title || ""));
       if (!scrapeResponse.ok || !sourceContent) {

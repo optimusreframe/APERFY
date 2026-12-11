@@ -6,6 +6,7 @@ import { loadAiVisionConfig } from "../_shared/ai-provider.ts";
 import { DEEPSEEK_IMAGE_LIMITATION, isDeepSeekProvider, isImageProviderUsable } from "../_shared/ai-compat.ts";
 import { getIntegrationSecret } from "../_shared/integration-secrets.ts";
 import { persistImageSource } from "../_shared/image-storage.ts";
+import { firecrawlUrl } from "../_shared/firecrawl.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -87,7 +88,7 @@ type MarketSource = { title: string; price: number; url: string; source: string 
 async function searchProductPrices(query: string, apiKey: string): Promise<MarketSource[]> {
   if (!query) return [];
   try {
-    const response = await fetch("https://api.firecrawl.dev/v1/search", { method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ query: `${query} price -manual -parts`, limit: 5, scrapeOptions: { formats: ["markdown"] } }) });
+    const response = await fetch(firecrawlUrl("/search"), { method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ query: `${query} price -manual -parts`, limit: 5, scrapeOptions: { formats: ["markdown"] } }) });
     if (!response.ok) return [];
     const payload = await response.json();
     const rows = Array.isArray(payload.data) ? payload.data as Record<string, unknown>[] : [];
