@@ -14,6 +14,9 @@ interface ModelOption {
   id: string
   label: string
   createdAt: number | null
+  pricing: { prompt: number | null; completion: number | null; image: number | null; request: number | null }
+  valueScore: number
+  recommendation: 'balanced' | 'premium' | 'economy'
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -152,7 +155,20 @@ async function fetchJson(url: string, provider: string, apiKey: string) {
 
 async function listRawModels(baseUrl: string, provider: string, role: ModelRole, apiKey: string) {
   if (provider === 'openrouter') {
-    const endpoint = role === 'image' ? `${baseUrl}/images/models` : `${baseUrl}/models`
+    if (role === 'image') {
+      const [imagePayload, generalPayload] = await Promise.all([
+        fetchJson(withQuery(`${baseUrl}/images/models`, { sort: 'newest' }), provider, apiKey),
+        fetchJson(withQuery(`${baseUrl}/models`, { output_modalities: 'image', sort: 'newest' }), provider, apiKey).catch(() => ({ data: [] })),
+      ])
+      const imageModels = Array.isArray(imagePayload.data) ? imagePayload.data as RawModel[] : []
+      const generalModels = Array.isArray(generalPayload.data) ? generalPayload.data as RawModel[] : []
+      const pricedModels = new Map(generalModels.map((model) => [modelId(model), model]))
+      return imageModels.map((model) => {
+        const priced = pricedModels.get(modelId(model))
+        return priced?.pricing && !model.pricing ? { ...model, pricing: priced.pricing } : model
+      })
+    }
+    const endpoint = `${baseUrl}/models`
     const query = role === 'image'
       ? { sort: 'newest' }
       : role === 'vision'
@@ -216,6 +232,40 @@ function modelCreatedAt(model: RawModel) {
   return null
 }
 
+function modelPricing(model: RawModel) {
+  const pricing = model.pricing && typeof model.pricing === 'object' ? model.pricing as RawModel : {}
+  const read = (key: string) => {
+    const value = Number(pricing[key])
+    return Number.isFinite(value) && value >= 0 ? value : null
+  }
+  return { prompt: read('prompt'), completion: read('completion'), image: read('image'), request: read('request') }
+}
+
+function modelQualitySignal(id: string, role: ModelRole) {
+  const value = id.toLowerCase()
+  if (role === 'image') {
+    if (/gpt-image|imagen|nano[-_ ]?banana|recraft|flux|seedream|ideogram|midjourney|seedance|hy[-_ ]?image/.test(value)) return 88
+    if (/image|wan|qwen-image|kling/.test(value)) return 78
+    return 68
+  }
+  if (/gpt-5|claude-sonnet|claude-opus|gemini-2\.5-pro|gemini-3|o[1-9]|r1|reasoner/.test(value)) return 88
+  if (/gpt-4|claude|gemini|qwen|deepseek/.test(value)) return 78
+  return 68
+}
+
+function modelValueScore(id: string, pricing: ReturnType<typeof modelPricing>, role: ModelRole) {
+  const quality = modelQualitySignal(id, role)
+  // OpenRouter prices are expressed in USD per token for text-compatible
+  // models. Image catalogs may expose an image rate instead. Use the lowest
+  // available signal only as a cost penalty; never reject a model solely
+  // because a provider omitted pricing metadata.
+  const cost = pricing.image ?? pricing.request ?? (pricing.prompt !== null || pricing.completion !== null
+    ? (pricing.prompt || 0) + (pricing.completion || 0) * 2
+    : null)
+  const penalty = cost === null ? 0 : Math.min(24, Math.log10(1 + cost / 0.00001) * 4)
+  return Math.round((quality - penalty) * 10) / 10
+}
+
 function hasModality(model: RawModel, key: 'input' | 'output', modality: string) {
   const architecture = model.architecture && typeof model.architecture === 'object' ? model.architecture as RawModel : {}
   const values = architecture[`${key}_modalities`]
@@ -258,7 +308,16 @@ function normalizeModels(rawModels: RawModel[], provider: string, role: ModelRol
     .map((model) => {
       const id = modelId(model)
       const label = String(model.display_name || model.displayName || model.name || id).replace(/^models\//, '')
-      return { id, label, createdAt: modelCreatedAt(model) }
+      const pricing = modelPricing(model)
+      const valueScore = modelValueScore(id, pricing, role)
+      return {
+        id,
+        label,
+        createdAt: modelCreatedAt(model),
+        pricing,
+        valueScore,
+        recommendation: valueScore >= 82 ? 'premium' : valueScore >= 72 ? 'balanced' : 'economy',
+      }
     })
     .filter((model) => {
       if (!model.id || seen.has(model.id)) return false
@@ -266,8 +325,9 @@ function normalizeModels(rawModels: RawModel[], provider: string, role: ModelRol
       return true
     })
     .sort((left, right) => {
+      const valueDiff = right.valueScore - left.valueScore
       const createdDiff = (right.createdAt || 0) - (left.createdAt || 0)
-      return createdDiff || left.label.localeCompare(right.label)
+      return valueDiff || createdDiff || left.label.localeCompare(right.label)
     })
 }
 

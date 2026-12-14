@@ -35,6 +35,10 @@ import { getVariationTranslationPayload } from './variationTranslation';
 import { getBulkTaskErrorMessage, getSelectableAiMedia, resolveAiMediaSource, runBulkAiTasks, selectAllAiMedia, toggleAiMediaSelection, type AiTaskState } from './aiMediaGeneration';
 import { useLanguage } from '@/i18n/LanguageContext';
 
+function formatAiUsd(value: number | null | undefined) {
+  return typeof value === 'number' && Number.isFinite(value) ? `$${value.toFixed(4)}` : null;
+}
+
 // ── Types ──
 interface ProductForm {
   brand: string;
@@ -412,6 +416,7 @@ export default function AdminProducts() {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiImageLoading, setAiImageLoading] = useState(false);
   const [aiProgressStep, setAiProgressStep] = useState(0);
+  const [aiGenerationActualCost, setAiGenerationActualCost] = useState<number | null>(null);
   const [aiExtractedImages, setAiExtractedImages] = useState<string[]>([]);
   const [aiSelectedSourceImage, setAiSelectedSourceImage] = useState<string | null>(null);
   const [aiBgMode, setAiBgMode] = useState<string>('system_workshop');
@@ -588,6 +593,35 @@ export default function AdminProducts() {
 
   const qc = useQueryClient();
   const { toast } = useToast();
+
+  const { data: aiImageCostCatalog } = useQuery({
+    queryKey: ['admin-ai-image-cost-preview'],
+    enabled: open && editAiImageOpen,
+    queryFn: async () => {
+      const { data: settings, error: settingsError } = await supabase
+        .from('admin_settings')
+        .select('setting_key, setting_value')
+        .in('setting_key', ['ai_provider_assignments', 'ai_image_provider', 'ai_image_model']);
+      if (settingsError) throw settingsError;
+      const rows = settings || [];
+      let assignment: { provider?: string; model?: string; baseUrl?: string } = {};
+      const assignments = rows.find((row) => row.setting_key === 'ai_provider_assignments')?.setting_value;
+      try { assignment = assignments ? (JSON.parse(assignments).image || JSON.parse(assignments).vision || {}) : {}; } catch { /* use legacy settings */ }
+      const provider = assignment.provider || rows.find((row) => row.setting_key === 'ai_image_provider')?.setting_value || '';
+      const model = assignment.model || rows.find((row) => row.setting_key === 'ai_image_model')?.setting_value || '';
+      if (!provider || !model) return null;
+      const { data, error } = await supabase.functions.invoke('ai-models', { body: { role: 'image', provider, baseUrl: assignment.baseUrl } });
+      if (error || !data?.models) return null;
+      const selected = data.models.find((item: { id?: string }) => item.id === model);
+      return { model, selected };
+    },
+  });
+
+  const aiSelectedCount = editAiSelectedMediaIds.length || (editAiSourceImage ? 1 : 0);
+  const aiCostPerImage = aiImageCostCatalog?.selected?.pricing?.image > 0
+    ? Number(aiImageCostCatalog.selected.pricing.image)
+    : null;
+  const aiEstimatedTotal = aiCostPerImage !== null ? aiCostPerImage * aiSelectedCount : null;
 
   const { data: products = [] } = useQuery({
     queryKey: ['admin-products'],
@@ -1799,7 +1833,7 @@ export default function AdminProducts() {
           });
           if (error) throw new Error(await getFunctionErrorMessage(error, data, 'Error al generar imagen'));
           if (!data?.success) throw new Error(data?.error || 'Error al generar imagen');
-          return { id: item.id, url: getPersistedAiImage(data.data).url };
+          return { id: item.id, url: getPersistedAiImage(data.data).url, actualCost: typeof data.data?.actual_cost === 'number' ? data.data.actual_cost : null };
         },
         (index, state) => setEditAiMediaStates((current) => ({ ...current, [tasks[index].id]: state })),
         1,
@@ -1810,6 +1844,9 @@ export default function AdminProducts() {
         ? [{ id: tasks[index].id, message: getBulkTaskErrorMessage(result.reason) }]
         : []);
       const failed = failedResults.length;
+      const actualCosts = results.flatMap((result) => result.status === 'fulfilled' && typeof result.value.actualCost === 'number' ? [result.value.actualCost] : []);
+      const actualTotal = actualCosts.length ? actualCosts.reduce((sum, value) => sum + value, 0) : null;
+      setAiGenerationActualCost(actualTotal);
       setEditAiMediaErrors(Object.fromEntries(failedResults.map((item) => [item.id, item.message])));
       if (generated.length > 0) {
         setMediaFiles((current) => current.map((item) => {
@@ -1823,7 +1860,7 @@ export default function AdminProducts() {
       setEditAiSourceImage(null);
       toast({
         title: generated.length > 0 ? '✓ Generación bulk completada' : 'No se generaron imágenes',
-        description: `${generated.length} completada(s)${failed ? `, ${failed} con error: ${failedResults.map((item) => item.message).join(' | ')}` : '.'}`,
+        description: `${generated.length} completada(s)${failed ? `, ${failed} con error: ${failedResults.map((item) => item.message).join(' | ')}` : '.'}${actualTotal !== null ? ` Costo real: ${formatAiUsd(actualTotal)}.` : ''}`,
         variant: failed > 0 ? 'destructive' : 'default',
       });
     } catch (e: unknown) {
@@ -3066,6 +3103,14 @@ export default function AdminProducts() {
                                 </div>
                               )}
 
+                              <div className="rounded-lg border border-primary/15 bg-primary/[0.05] px-3 py-2 text-[11px] text-muted-foreground">
+                                {aiSelectedCount > 0 && aiCostPerImage !== null
+                                  ? <>Estimado: <span className="font-semibold text-primary">{formatAiUsd(aiEstimatedTotal)}</span> ({formatAiUsd(aiCostPerImage)} por imagen · {aiSelectedCount} seleccionada{aiSelectedCount === 1 ? '' : 's'})</>
+                                  : aiSelectedCount > 0
+                                    ? 'El costo final lo determinará OpenRouter según el modelo, resolución y uso de cada imagen.'
+                                    : 'Selecciona una o varias fotos para calcular el costo estimado.'}
+                                {aiGenerationActualCost !== null && <span className="ml-2">· Último costo real: <span className="font-semibold text-foreground">{formatAiUsd(aiGenerationActualCost)}</span></span>}
+                              </div>
                               <Button
                                 type="button"
                                 onClick={handleEditAiGenerateImage}

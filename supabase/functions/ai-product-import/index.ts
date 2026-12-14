@@ -1110,6 +1110,8 @@ Luxury technology product display of the EXACT same physical product on a matte 
           ai_image_generation_id: productUpdated ? aiImageGenerationId : undefined,
           product_updated: productUpdated,
           method: safeRetry === true ? "safe_retry" : "ai",
+          usage: imgResult.usage || imgResult.usageMetadata || null,
+          actual_cost: Number.isFinite(Number(imgResult.usage?.cost)) ? Number(imgResult.usage.cost) : null,
         },
       }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
