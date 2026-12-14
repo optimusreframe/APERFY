@@ -1402,6 +1402,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      adjust_inventory_stock: {
+        Args: { p_notes?: string; p_product_id: string; p_stock_quantity: number }
+        Returns: Json
+      }
       clear_abandoned_cart: {
         Args: Record<PropertyKey, never>
         Returns: boolean
