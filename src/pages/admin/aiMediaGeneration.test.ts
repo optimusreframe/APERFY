@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   getSelectableAiMedia,
+  resolveAiMediaSource,
   runBulkAiTasks,
   selectAllAiMedia,
   toggleAiMediaSelection,
@@ -24,6 +25,15 @@ describe('AI media bulk generation helpers', () => {
     expect(toggleAiMediaSelection(['cover'], 'cover')).toEqual([]);
     expect(toggleAiMediaSelection(['cover'], 'detail')).toEqual(['cover', 'detail']);
     expect(selectAllAiMedia(media)).toEqual(['cover', 'detail']);
+  });
+
+  it('resolves a newly uploaded local file instead of sending its browser-only blob URL', async () => {
+    const file = new File(['photo'], 'product.png', { type: 'image/png' });
+    const readFile = vi.fn(async (value: File) => `data:${value.type};base64,encoded`);
+
+    await expect(resolveAiMediaSource({ preview: 'blob:http://localhost/preview', file }, readFile))
+      .resolves.toBe('data:image/png;base64,encoded');
+    expect(readFile).toHaveBeenCalledWith(file);
   });
 
   it('runs each task independently and reports failures without aborting the batch', async () => {

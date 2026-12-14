@@ -7,6 +7,13 @@ export interface SelectableAiMedia {
 
 export type AiTaskState = 'generating' | 'completed' | 'failed';
 
+export async function resolveAiMediaSource(
+  media: { preview: string; file?: File },
+  readFile: (file: File) => Promise<string>,
+): Promise<string> {
+  return media.file ? readFile(media.file) : media.preview;
+}
+
 export function getSelectableAiMedia<T extends SelectableAiMedia>(media: readonly T[]): T[] {
   return media.filter((item) => item.type !== 'video');
 }

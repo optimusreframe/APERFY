@@ -32,7 +32,7 @@ import { readClipboardImage } from '@/lib/image-clipboard';
 import ProductCatalogViews, { type AdminProduct, type BulkEdit, type BulkField, type ProductViewMode } from '@/components/admin/ProductCatalogViews';
 import { calculateVenezuelaUsdPrice, DEFAULT_VENEZUELA_MARKUP_PERCENT, normalizeVenezuelaMarkup, type VenezuelaManualMode, type VenezuelaPriceMode } from '@/lib/venezuela-pricing';
 import { getVariationTranslationPayload } from './variationTranslation';
-import { getSelectableAiMedia, runBulkAiTasks, selectAllAiMedia, toggleAiMediaSelection, type AiTaskState } from './aiMediaGeneration';
+import { getSelectableAiMedia, resolveAiMediaSource, runBulkAiTasks, selectAllAiMedia, toggleAiMediaSelection, type AiTaskState } from './aiMediaGeneration';
 import { useLanguage } from '@/i18n/LanguageContext';
 
 // ── Types ──
@@ -1789,7 +1789,7 @@ export default function AdminProducts() {
           const { data, error } = await supabase.functions.invoke('ai-product-import', {
             body: {
               action: 'generate_image',
-              sourceImage: item.preview,
+              sourceImage: await resolveAiMediaSource(item, fileToBase64),
               customBackground,
               backgroundMode: editAiBgMode,
             },
@@ -1799,7 +1799,7 @@ export default function AdminProducts() {
           return { id: item.id, url: getPersistedAiImage(data.data).url };
         },
         (index, state) => setEditAiMediaStates((current) => ({ ...current, [tasks[index].id]: state })),
-        2,
+        1,
       );
 
       const generated = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
