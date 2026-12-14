@@ -32,6 +32,7 @@ import { readClipboardImage } from '@/lib/image-clipboard';
 import ProductCatalogViews, { type AdminProduct, type BulkEdit, type BulkField, type ProductViewMode } from '@/components/admin/ProductCatalogViews';
 import { calculateVenezuelaUsdPrice, DEFAULT_VENEZUELA_MARKUP_PERCENT, normalizeVenezuelaMarkup, type VenezuelaManualMode, type VenezuelaPriceMode } from '@/lib/venezuela-pricing';
 import { getVariationTranslationPayload } from './variationTranslation';
+import { getSelectableAiMedia, runBulkAiTasks, selectAllAiMedia, toggleAiMediaSelection, type AiTaskState } from './aiMediaGeneration';
 import { useLanguage } from '@/i18n/LanguageContext';
 
 // ── Types ──
@@ -485,6 +486,8 @@ export default function AdminProducts() {
   const [editAiBgMode, setEditAiBgMode] = useState<string>('system_workshop');
   const [editAiCustomBg, setEditAiCustomBg] = useState<string | null>(null);
   const [editAiGenerating, setEditAiGenerating] = useState(false);
+  const [editAiSelectedMediaIds, setEditAiSelectedMediaIds] = useState<string[]>([]);
+  const [editAiMediaStates, setEditAiMediaStates] = useState<Record<string, AiTaskState>>({});
   const [editRepricing, setEditRepricing] = useState(false);
   const [editAiSourceSyncing, setEditAiSourceSyncing] = useState(false);
   const [editEnhancing, setEditEnhancing] = useState(false);
@@ -1739,7 +1742,12 @@ export default function AdminProducts() {
   const toggleEditAiImageGenerator = () => {
     const nextOpen = !editAiImageOpen;
     setEditAiImageOpen(nextOpen);
-    if (nextOpen && !editAiSourceImage) void handleUseMainImageForAi();
+    if (nextOpen) {
+      const selectable = getSelectableAiMedia(mediaFiles);
+      setEditAiSelectedMediaIds((current) => current.length > 0 ? current : selectAllAiMedia(selectable));
+      setEditAiMediaStates((current) => Object.fromEntries(selectable.map((item) => [item.id, current[item.id] || 'completed'])));
+      if (!editAiSourceImage && selectable.length === 0) void handleUseMainImageForAi();
+    }
   };
 
   const handleEditAiBgUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1754,8 +1762,14 @@ export default function AdminProducts() {
       toast({ title: 'Generación en curso', description: 'Espera a que termine la solicitud actual antes de volver a intentarlo.' });
       return;
     }
-    if (!editAiSourceImage) {
-      toast({ title: 'Sube una foto del producto primero', variant: 'destructive' });
+    const selectedItems = mediaFiles.filter((item) => editAiSelectedMediaIds.includes(item.id));
+    const tasks = selectedItems.length > 0
+      ? selectedItems
+      : editAiSourceImage
+        ? [{ id: '__uploaded-source__', preview: editAiSourceImage, type: 'image' as const }]
+        : [];
+    if (tasks.length === 0) {
+      toast({ title: 'Selecciona al menos una foto del producto', variant: 'destructive' });
       return;
     }
 
@@ -1767,31 +1781,44 @@ export default function AdminProducts() {
     }
 
     setEditAiGenerating(true);
+    setEditAiMediaStates(Object.fromEntries(tasks.map((item) => [item.id, 'completed' as const])));
     try {
-      const { data, error } = await supabase.functions.invoke('ai-product-import', {
-        body: {
-          action: 'generate_image',
-          sourceImage: editAiSourceImage,
-          customBackground,
-          backgroundMode: editAiBgMode,
+      const results = await runBulkAiTasks(
+        tasks,
+        async (item) => {
+          const { data, error } = await supabase.functions.invoke('ai-product-import', {
+            body: {
+              action: 'generate_image',
+              sourceImage: item.preview,
+              customBackground,
+              backgroundMode: editAiBgMode,
+            },
+          });
+          if (error) throw new Error(await getFunctionErrorMessage(error, data, 'Error al generar imagen'));
+          if (!data?.success) throw new Error(data?.error || 'Error al generar imagen');
+          return { id: item.id, url: getPersistedAiImage(data.data).url };
         },
-      });
-      if (error) throw new Error(await getFunctionErrorMessage(error, data, 'Error al generar imagen'));
-      if (!data?.success) throw new Error(data?.error || 'Error al generar imagen');
+        (index, state) => setEditAiMediaStates((current) => ({ ...current, [tasks[index].id]: state })),
+        2,
+      );
 
-      const { url } = getPersistedAiImage(data.data);
-      
-      // Add to media files
-      setMediaFiles(prev => [...prev.slice(0, MAX_MEDIA - 1), {
-        id: `ai-edit-${Date.now()}`,
-        preview: url,
-        type: 'image' as const,
-        isExisting: true,
-      }]);
-
-      setEditAiImageOpen(false);
+      const generated = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+      const failed = results.filter((result) => result.status === 'rejected').length;
+      if (generated.length > 0) {
+        setMediaFiles((current) => current.map((item) => {
+          const replacement = generated.find((result) => result.id === item.id);
+          return replacement ? { ...item, preview: replacement.url, file: undefined, isExisting: true } : item;
+        }).concat(generated.some((result) => result.id === '__uploaded-source__')
+          ? [{ id: `ai-edit-${Date.now()}`, preview: generated.find((result) => result.id === '__uploaded-source__')!.url, type: 'image' as const, isExisting: true }]
+          : []));
+      }
+      setEditAiSelectedMediaIds([]);
       setEditAiSourceImage(null);
-      toast({ title: '✓', description: '¡Imagen AI generada y agregada!' });
+      toast({
+        title: generated.length > 0 ? '✓ Generación bulk completada' : 'No se generaron imágenes',
+        description: `${generated.length} completada(s)${failed ? `, ${failed} con error` : ''}.`,
+        variant: failed > 0 ? 'destructive' : 'default',
+      });
     } catch (e: unknown) {
       const errorMessage = getErrorMessage(e, 'Error desconocido');
       toast({ title: 'Error generando imagen', description: errorMessage, variant: 'destructive' });
@@ -2731,7 +2758,7 @@ export default function AdminProducts() {
           </Dialog>
 
           {/* ── ADD/EDIT PRODUCT DIALOG ── */}
-          <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(createEmptyProductForm()); setMediaFiles([]); setFieldErrors({}); setProductVariations([]); setEditAiImageOpen(false); setEditAiSourceImage(null); setEditAiSourceSyncing(false); setEditAiCustomBg(null); setDeleteFromEditOpen(false); setWizardStep(0); } else { if (!editId) setForm(createEmptyProductForm()); setWizardStep(0); } }}>
+          <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(createEmptyProductForm()); setMediaFiles([]); setFieldErrors({}); setProductVariations([]); setEditAiImageOpen(false); setEditAiSourceImage(null); setEditAiSelectedMediaIds([]); setEditAiMediaStates({}); setEditAiSourceSyncing(false); setEditAiCustomBg(null); setDeleteFromEditOpen(false); setWizardStep(0); } else { if (!editId) setForm(createEmptyProductForm()); setWizardStep(0); } }}>
             <DialogTrigger asChild>
               <Button className="min-h-11 flex-1 gap-2 bg-gradient-to-r from-primary to-primary/80 text-primary-foreground sm:flex-none"><Plus className="w-4 h-4" />{t.admin.products.addProduct}</Button>
             </DialogTrigger>
@@ -2928,8 +2955,18 @@ export default function AdminProducts() {
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <Label className="text-xs font-semibold flex items-center gap-1">
                                     <ImagePlus className="w-3 h-3 text-primary" />
-                                    Foto original del producto
+                                    Fotos para generar con AI
                                   </Label>
+                                  {getSelectableAiMedia(mediaFiles).length > 0 && (
+                                    <div className="flex items-center gap-1">
+                                      <Button type="button" variant="ghost" size="sm" onClick={() => setEditAiSelectedMediaIds(selectAllAiMedia(mediaFiles))} className="h-8 px-2 text-[11px] text-primary hover:bg-primary/10">
+                                        Seleccionar todas
+                                      </Button>
+                                      <Button type="button" variant="ghost" size="sm" onClick={() => setEditAiSelectedMediaIds([])} className="h-8 px-2 text-[11px] text-muted-foreground hover:bg-secondary">
+                                        Limpiar
+                                      </Button>
+                                    </div>
+                                  )}
                                   {mediaFiles[0]?.type !== 'video' && (
                                     <Button type="button" variant="ghost" size="sm" onClick={() => void handleUseMainImageForAi()} disabled={editAiSourceSyncing} className="h-8 gap-1.5 px-2 text-[11px] text-primary hover:bg-primary/10">
                                       {editAiSourceSyncing ? <Loader2 className="h-3 w-3 animate-spin" /> : <ImagePlus className="h-3 w-3" />}
@@ -2937,7 +2974,31 @@ export default function AdminProducts() {
                                     </Button>
                                   )}
                                 </div>
-                                <p className="text-[11px] leading-5 text-muted-foreground">Al abrir este generador se carga automáticamente la primera imagen de arriba. Puedes reemplazarla si quieres usar otra referencia.</p>
+                                <p className="text-[11px] leading-5 text-muted-foreground">Selecciona una o varias fotos. Cada imagen se generará por separado y reemplazará su original en la misma posición.</p>
+                                {getSelectableAiMedia(mediaFiles).length > 0 && (
+                                  <div className="flex flex-wrap gap-2 rounded-lg border border-border/70 bg-background/30 p-2">
+                                    {getSelectableAiMedia(mediaFiles).map((item) => {
+                                      const selected = editAiSelectedMediaIds.includes(item.id);
+                                      const status = editAiMediaStates[item.id];
+                                      return (
+                                        <button
+                                          key={item.id}
+                                          type="button"
+                                          onClick={() => setEditAiSelectedMediaIds((current) => toggleAiMediaSelection(current, item.id))}
+                                          className={`relative h-20 w-20 overflow-hidden rounded-lg border-2 transition-all ${selected ? 'border-primary ring-2 ring-primary/30' : 'border-border opacity-60 hover:opacity-100'}`}
+                                          aria-pressed={selected}
+                                          aria-label={`${selected ? 'Quitar' : 'Seleccionar'} foto ${item.id}`}
+                                        >
+                                          <img src={item.preview} alt="" className="h-full w-full object-cover" />
+                                          <span className={`absolute bottom-0 left-0 right-0 bg-black/70 px-1 py-0.5 text-[9px] ${status === 'failed' ? 'text-destructive' : status === 'completed' && !selected ? 'text-muted-foreground' : 'text-primary'}`}>
+                                            {status === 'generating' ? 'Generando…' : status === 'failed' ? 'Error' : selected ? 'Seleccionada' : 'Lista'}
+                                          </span>
+                                          {selected && <CheckCircle2 className="absolute right-1 top-1 h-4 w-4 rounded-full bg-primary text-primary-foreground" />}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                                 {editAiSourceImage ? (
                                   <div className="relative inline-block">
                                     <img src={editAiSourceImage} alt="Source" className="w-24 h-24 object-cover rounded-lg" />
@@ -2999,11 +3060,11 @@ export default function AdminProducts() {
                               <Button
                                 type="button"
                                 onClick={handleEditAiGenerateImage}
-                                disabled={!editAiSourceImage || editAiGenerating || editAiSourceSyncing}
+                                disabled={(editAiSelectedMediaIds.length === 0 && !editAiSourceImage) || editAiGenerating || editAiSourceSyncing}
                                 className="w-full gap-2 bg-gradient-to-r from-primary to-primary/80 text-primary-foreground"
                               >
                                 {editAiGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
-                                {editAiGenerating ? 'Generando...' : 'Generar con AI'}
+                                {editAiGenerating ? 'Generando selección...' : `Generar ${editAiSelectedMediaIds.length || 1} ${editAiSelectedMediaIds.length === 1 ? 'imagen' : 'imágenes'} con AI`}
                               </Button>
 
                               {editAiGenerating && <AiProgressLog step={editAiProgressStep} />}
