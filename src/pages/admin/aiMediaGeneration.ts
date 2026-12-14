@@ -7,6 +7,18 @@ export interface SelectableAiMedia {
 
 export type AiTaskState = 'generating' | 'completed' | 'failed';
 
+export function getBulkTaskErrorMessage(reason: unknown): string {
+  if (reason instanceof Error && reason.message.trim()) return reason.message;
+  if (typeof reason === 'string' && reason.trim()) return reason;
+  if (reason && typeof reason === 'object') {
+    const candidate = reason as { message?: unknown; error?: unknown; code?: unknown };
+    for (const value of [candidate.message, candidate.error, candidate.code]) {
+      if (typeof value === 'string' && value.trim()) return value;
+    }
+  }
+  return 'Error desconocido al generar esta imagen.';
+}
+
 export async function resolveAiMediaSource(
   media: { preview: string; file?: File },
   readFile: (file: File) => Promise<string>,

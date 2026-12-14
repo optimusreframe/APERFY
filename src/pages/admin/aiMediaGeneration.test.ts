@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  getBulkTaskErrorMessage,
   getSelectableAiMedia,
   resolveAiMediaSource,
   runBulkAiTasks,
@@ -61,5 +62,11 @@ describe('AI media bulk generation helpers', () => {
       [1, 'generating'],
       [1, 'failed'],
     ]);
+  });
+
+  it('extracts a useful message from provider and function errors', () => {
+    expect(getBulkTaskErrorMessage(new Error('AI provider rate limit'))).toBe('AI provider rate limit');
+    expect(getBulkTaskErrorMessage({ error: 'FIRECRAWL_NOT_CONFIGURED' })).toBe('FIRECRAWL_NOT_CONFIGURED');
+    expect(getBulkTaskErrorMessage(null)).toBe('Error desconocido al generar esta imagen.');
   });
 });

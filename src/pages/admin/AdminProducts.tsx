@@ -32,7 +32,7 @@ import { readClipboardImage } from '@/lib/image-clipboard';
 import ProductCatalogViews, { type AdminProduct, type BulkEdit, type BulkField, type ProductViewMode } from '@/components/admin/ProductCatalogViews';
 import { calculateVenezuelaUsdPrice, DEFAULT_VENEZUELA_MARKUP_PERCENT, normalizeVenezuelaMarkup, type VenezuelaManualMode, type VenezuelaPriceMode } from '@/lib/venezuela-pricing';
 import { getVariationTranslationPayload } from './variationTranslation';
-import { getSelectableAiMedia, resolveAiMediaSource, runBulkAiTasks, selectAllAiMedia, toggleAiMediaSelection, type AiTaskState } from './aiMediaGeneration';
+import { getBulkTaskErrorMessage, getSelectableAiMedia, resolveAiMediaSource, runBulkAiTasks, selectAllAiMedia, toggleAiMediaSelection, type AiTaskState } from './aiMediaGeneration';
 import { useLanguage } from '@/i18n/LanguageContext';
 
 // ── Types ──
@@ -488,6 +488,7 @@ export default function AdminProducts() {
   const [editAiGenerating, setEditAiGenerating] = useState(false);
   const [editAiSelectedMediaIds, setEditAiSelectedMediaIds] = useState<string[]>([]);
   const [editAiMediaStates, setEditAiMediaStates] = useState<Record<string, AiTaskState>>({});
+  const [editAiMediaErrors, setEditAiMediaErrors] = useState<Record<string, string>>({});
   const [editRepricing, setEditRepricing] = useState(false);
   const [editAiSourceSyncing, setEditAiSourceSyncing] = useState(false);
   const [editEnhancing, setEditEnhancing] = useState(false);
@@ -1746,6 +1747,7 @@ export default function AdminProducts() {
       const selectable = getSelectableAiMedia(mediaFiles);
       setEditAiSelectedMediaIds((current) => current.length > 0 ? current : selectAllAiMedia(selectable));
       setEditAiMediaStates((current) => Object.fromEntries(selectable.map((item) => [item.id, current[item.id] || 'completed'])));
+      setEditAiMediaErrors((current) => Object.fromEntries(selectable.filter((item) => current[item.id]).map((item) => [item.id, current[item.id]])));
       if (!editAiSourceImage && selectable.length === 0) void handleUseMainImageForAi();
     }
   };
@@ -1782,6 +1784,7 @@ export default function AdminProducts() {
 
     setEditAiGenerating(true);
     setEditAiMediaStates(Object.fromEntries(tasks.map((item) => [item.id, 'completed' as const])));
+    setEditAiMediaErrors({});
     try {
       const results = await runBulkAiTasks(
         tasks,
@@ -1803,7 +1806,11 @@ export default function AdminProducts() {
       );
 
       const generated = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
-      const failed = results.filter((result) => result.status === 'rejected').length;
+      const failedResults = results.flatMap((result, index) => result.status === 'rejected'
+        ? [{ id: tasks[index].id, message: getBulkTaskErrorMessage(result.reason) }]
+        : []);
+      const failed = failedResults.length;
+      setEditAiMediaErrors(Object.fromEntries(failedResults.map((item) => [item.id, item.message])));
       if (generated.length > 0) {
         setMediaFiles((current) => current.map((item) => {
           const replacement = generated.find((result) => result.id === item.id);
@@ -1816,7 +1823,7 @@ export default function AdminProducts() {
       setEditAiSourceImage(null);
       toast({
         title: generated.length > 0 ? '✓ Generación bulk completada' : 'No se generaron imágenes',
-        description: `${generated.length} completada(s)${failed ? `, ${failed} con error` : ''}.`,
+        description: `${generated.length} completada(s)${failed ? `, ${failed} con error: ${failedResults.map((item) => item.message).join(' | ')}` : '.'}`,
         variant: failed > 0 ? 'destructive' : 'default',
       });
     } catch (e: unknown) {
@@ -2758,7 +2765,7 @@ export default function AdminProducts() {
           </Dialog>
 
           {/* ── ADD/EDIT PRODUCT DIALOG ── */}
-          <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(createEmptyProductForm()); setMediaFiles([]); setFieldErrors({}); setProductVariations([]); setEditAiImageOpen(false); setEditAiSourceImage(null); setEditAiSelectedMediaIds([]); setEditAiMediaStates({}); setEditAiSourceSyncing(false); setEditAiCustomBg(null); setDeleteFromEditOpen(false); setWizardStep(0); } else { if (!editId) setForm(createEmptyProductForm()); setWizardStep(0); } }}>
+          <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(createEmptyProductForm()); setMediaFiles([]); setFieldErrors({}); setProductVariations([]); setEditAiImageOpen(false); setEditAiSourceImage(null); setEditAiSelectedMediaIds([]); setEditAiMediaStates({}); setEditAiMediaErrors({}); setEditAiSourceSyncing(false); setEditAiCustomBg(null); setDeleteFromEditOpen(false); setWizardStep(0); } else { if (!editId) setForm(createEmptyProductForm()); setWizardStep(0); } }}>
             <DialogTrigger asChild>
               <Button className="min-h-11 flex-1 gap-2 bg-gradient-to-r from-primary to-primary/80 text-primary-foreground sm:flex-none"><Plus className="w-4 h-4" />{t.admin.products.addProduct}</Button>
             </DialogTrigger>
@@ -2980,6 +2987,7 @@ export default function AdminProducts() {
                                     {getSelectableAiMedia(mediaFiles).map((item) => {
                                       const selected = editAiSelectedMediaIds.includes(item.id);
                                       const status = editAiMediaStates[item.id];
+                                      const error = editAiMediaErrors[item.id];
                                       return (
                                         <button
                                           key={item.id}
@@ -2987,11 +2995,12 @@ export default function AdminProducts() {
                                           onClick={() => setEditAiSelectedMediaIds((current) => toggleAiMediaSelection(current, item.id))}
                                           className={`relative h-20 w-20 overflow-hidden rounded-lg border-2 transition-all ${selected ? 'border-primary ring-2 ring-primary/30' : 'border-border opacity-60 hover:opacity-100'}`}
                                           aria-pressed={selected}
-                                          aria-label={`${selected ? 'Quitar' : 'Seleccionar'} foto ${item.id}`}
+                                          aria-label={error ? `Error: ${error}` : `${selected ? 'Quitar' : 'Seleccionar'} foto ${item.id}`}
+                                          title={error || undefined}
                                         >
                                           <img src={item.preview} alt="" className="h-full w-full object-cover" />
-                                          <span className={`absolute bottom-0 left-0 right-0 bg-black/70 px-1 py-0.5 text-[9px] ${status === 'failed' ? 'text-destructive' : status === 'completed' && !selected ? 'text-muted-foreground' : 'text-primary'}`}>
-                                            {status === 'generating' ? 'Generando…' : status === 'failed' ? 'Error' : selected ? 'Seleccionada' : 'Lista'}
+                                          <span className={`absolute bottom-0 left-0 right-0 truncate bg-black/75 px-1 py-0.5 text-[9px] ${error || status === 'failed' ? 'text-red-300' : status === 'completed' && !selected ? 'text-muted-foreground' : 'text-primary'}`}>
+                                            {status === 'generating' ? 'Generando…' : error || (status === 'failed' ? 'Error' : selected ? 'Seleccionada' : 'Lista')}
                                           </span>
                                           {selected && <CheckCircle2 className="absolute right-1 top-1 h-4 w-4 rounded-full bg-primary text-primary-foreground" />}
                                         </button>
