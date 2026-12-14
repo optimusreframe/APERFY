@@ -1,0 +1,80 @@
+import { useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Boxes, Check, Loader2, Package, Search, SlidersHorizontal, Warehouse } from 'lucide-react';
+import { supabase } from '@/integrations/supabase/client';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { useToast } from '@/hooks/use-toast';
+import { AdminPageHeader, AdminSurface } from './_shared';
+
+type InventoryRow = {
+  id: string; name_es: string; name_en: string; slug: string; base_price: number;
+  stock_quantity: number; inventory_enabled: boolean; low_stock_threshold: number;
+  is_active: boolean; images: unknown;
+};
+
+function imageOf(value: unknown) {
+  return Array.isArray(value) && typeof value[0] === 'string' ? value[0] : null;
+}
+
+export default function AdminInventory() {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<'all' | 'low' | 'out' | 'untracked'>('all');
+  const [saving, setSaving] = useState<string | null>(null);
+
+  const { data: products = [], isLoading } = useQuery({
+    queryKey: ['admin-inventory'],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('products').select('id,name_es,name_en,slug,base_price,stock_quantity,inventory_enabled,low_stock_threshold,is_active,images').order('name_es');
+      if (error) throw error;
+      return (data || []) as InventoryRow[];
+    },
+  });
+
+  const visible = useMemo(() => products.filter((product) => {
+    const needle = search.trim().toLowerCase();
+    const matchesSearch = !needle || `${product.name_es} ${product.name_en} ${product.slug}`.toLowerCase().includes(needle);
+    const stock = Number(product.stock_quantity || 0);
+    const status = !product.inventory_enabled ? 'untracked' : stock <= 0 ? 'out' : stock <= Number(product.low_stock_threshold || 3) ? 'low' : 'available';
+    return matchesSearch && (filter === 'all' || status === filter);
+  }), [filter, products, search]);
+
+  const tracked = products.filter((product) => product.inventory_enabled);
+  const capital = tracked.reduce((sum, product) => sum + Math.max(0, Number(product.base_price || 0)) * Math.max(0, Number(product.stock_quantity || 0)), 0);
+  const units = tracked.reduce((sum, product) => sum + Math.max(0, Number(product.stock_quantity || 0)), 0);
+  const low = tracked.filter((product) => Number(product.stock_quantity || 0) > 0 && Number(product.stock_quantity || 0) <= Number(product.low_stock_threshold || 3)).length;
+  const out = tracked.filter((product) => Number(product.stock_quantity || 0) <= 0).length;
+
+  const updateProduct = async (product: InventoryRow, patch: Partial<InventoryRow>) => {
+    setSaving(product.id);
+    try {
+      const { error } = await supabase.from('products').update(patch).eq('id', product.id);
+      if (error) throw error;
+      await qc.invalidateQueries({ queryKey: ['admin-inventory'] });
+      await qc.invalidateQueries({ queryKey: ['admin-counts'] });
+      toast({ title: 'Inventario actualizado', description: product.name_es });
+    } catch (error) {
+      toast({ title: 'No se pudo actualizar', description: error instanceof Error ? error.message : 'Error desconocido', variant: 'destructive' });
+    } finally { setSaving(null); }
+  };
+
+  return <div className="mx-auto w-full min-w-0 max-w-[1400px] space-y-6">
+    <AdminPageHeader eyebrow="CATÁLOGO · INVENTORY" title="Inventory" description="Controla existencias, disponibilidad y capital comprometido en productos." />
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {[
+        ['CAPITAL', `$${capital.toFixed(2)}`, `${units} unidades rastreadas`, Warehouse],
+        ['PRODUCTOS RASTREADOS', tracked.length, `${products.length - tracked.length} sin control de stock`, Package],
+        ['BAJO STOCK', low, 'requieren revisión', SlidersHorizontal],
+        ['AGOTADOS', out, 'fuera de disponibilidad', Boxes],
+      ].map(([label, value, meta, Icon]) => <AdminSurface key={String(label)} className="p-4"><div className="flex items-start justify-between"><span className="text-[10px] font-mono uppercase tracking-[0.18em] text-muted-foreground">{label}</span><Icon className="h-4 w-4 text-primary" /></div><div className="mt-3 font-display text-2xl font-bold tabular-nums">{value}</div><p className="mt-1 text-[11px] text-muted-foreground">{meta}</p></AdminSurface>)}
+    </div>
+    <AdminSurface className="overflow-hidden">
+      <div className="flex flex-col gap-3 border-b border-border/60 p-4 md:flex-row md:items-center md:justify-between"><div className="relative min-w-0 flex-1 md:max-w-md"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar producto…" className="pl-9" /></div><div className="flex flex-wrap gap-2">{(['all', 'low', 'out', 'untracked'] as const).map((value) => <Button key={value} type="button" size="sm" variant={filter === value ? 'default' : 'outline'} onClick={() => setFilter(value)}>{value === 'all' ? 'Todos' : value === 'low' ? 'Bajo stock' : value === 'out' ? 'Agotados' : 'Sin rastrear'}</Button>)}</div></div>
+      <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm"><thead className="bg-muted/20 text-left text-[10px] font-mono uppercase tracking-[0.16em] text-muted-foreground"><tr><th className="px-4 py-3">Producto</th><th className="px-4 py-3">Precio</th><th className="px-4 py-3">Existencias</th><th className="px-4 py-3">Valor</th><th className="px-4 py-3">Control</th></tr></thead><tbody className="divide-y divide-border/50">{isLoading ? <tr><td colSpan={5} className="px-4 py-10 text-center text-muted-foreground"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></td></tr> : visible.map((product) => { const stock = Number(product.stock_quantity || 0); const value = stock * Number(product.base_price || 0); const status = !product.inventory_enabled ? 'Sin rastrear' : stock <= 0 ? 'Agotado' : stock <= Number(product.low_stock_threshold || 3) ? 'Bajo stock' : 'Disponible'; return <tr key={product.id} className="hover:bg-primary/[0.03]"><td className="px-4 py-3"><div className="flex items-center gap-3"><div className="h-10 w-10 overflow-hidden rounded-lg border border-border bg-muted/20">{imageOf(product.images) && <img src={imageOf(product.images)!} alt="" className="h-full w-full object-cover" />}</div><div className="min-w-0"><div className="truncate font-medium">{product.name_es || product.name_en}</div><div className="truncate text-xs text-muted-foreground">{product.slug}</div></div></div></td><td className="px-4 py-3 tabular-nums">${Number(product.base_price || 0).toFixed(2)}</td><td className="px-4 py-3"><div className="flex items-center gap-2"><Input aria-label={`Stock de ${product.name_es}`} type="number" min="0" value={stock} disabled={!product.inventory_enabled || saving === product.id} onChange={(event) => { const next = Math.max(0, Number(event.target.value || 0)); void updateProduct(product, { stock_quantity: next }); }} className="h-8 w-20" /><span className={`text-xs ${status === 'Agotado' ? 'text-destructive' : status === 'Bajo stock' ? 'text-amber-400' : 'text-muted-foreground'}`}>{status}</span></div></td><td className="px-4 py-3 font-medium tabular-nums">${value.toFixed(2)}</td><td className="px-4 py-3"><div className="flex items-center gap-2"><Switch checked={product.inventory_enabled} disabled={saving === product.id} onCheckedChange={(checked) => void updateProduct(product, { inventory_enabled: checked })} /><span className="text-xs text-muted-foreground">{product.inventory_enabled ? <Check className="inline h-3 w-3 text-primary" /> : 'Activar'}</span></div></td></tr>; })}</tbody></table></div>
+      {!isLoading && visible.length === 0 && <p className="px-4 py-10 text-center text-sm text-muted-foreground">No hay productos que coincidan con este filtro.</p>}
+    </AdminSurface>
+  </div>;
+}

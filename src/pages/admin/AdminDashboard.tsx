@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, BellRing, ClipboardList, DollarSign, Layers, LayoutTemplate, Package, SearchCheck, Tags, TrendingUp, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, BellRing, Boxes, ClipboardList, DollarSign, Layers, LayoutTemplate, Package, SearchCheck, Tags, TrendingUp, type LucideIcon } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useLanguage } from '@/i18n/LanguageContext';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -79,6 +79,16 @@ export default function AdminDashboard() {
   const loadingCategories = loadingCounts;
   const loadingMaterials = loadingCounts;
 
+  const { data: capital, isLoading: loadingCapital } = useQuery({
+    queryKey: ['admin-inventory-capital'],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('products').select('base_price, stock_quantity, inventory_enabled');
+      if (error) throw error;
+      return (data || []).reduce((sum, product) => sum + (product.inventory_enabled ? Math.max(0, Number(product.base_price || 0)) * Math.max(0, Number(product.stock_quantity || 0)) : 0), 0);
+    },
+    staleTime: 30_000,
+  });
+
   const { data: orders = [], isLoading: loadingOrders } = useQuery({
     queryKey: ['admin-dashboard-orders'],
     queryFn: async () => {
@@ -131,7 +141,7 @@ export default function AdminDashboard() {
       </div>
 
       {/* Bento KPI grid */}
-      <div className="grid min-w-0 grid-cols-1 min-[360px]:grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
+      <div className="grid min-w-0 grid-cols-1 min-[360px]:grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
         <StatCard
           label={t.admin.dashboard.revenue}
           value={`$${(orderStats?.totalRevenue ?? 0).toFixed(2)}`}
@@ -152,6 +162,7 @@ export default function AdminDashboard() {
         <StatCard label={t.admin.dashboard.products} value={productCount ?? 0} icon={Package} loading={loadingProducts} href="/admin/products" />
         <StatCard label={t.admin.dashboard.categories} value={categoryCount ?? 0} icon={Tags} loading={loadingCategories} href="/admin/categories" />
         <StatCard label={t.admin.dashboard.variants} value={materialCount ?? 0} icon={Layers} loading={loadingMaterials} href="/admin/variants" />
+        <StatCard label="CAPITAL" value={`$${(capital ?? 0).toFixed(2)}`} icon={Boxes} meta="valor del inventario rastreado" loading={loadingCapital} href="/admin/inventory" />
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

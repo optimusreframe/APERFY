@@ -51,6 +51,7 @@ const AdminHomepage = lazyWithRetry(() => import('./pages/admin/AdminHomepage'),
 const AdminStorefrontLayout = lazyWithRetry(() => import('./pages/admin/AdminStorefrontLayout'), 'admin-storefront-layout');
 const AdminSeo = lazyWithRetry(() => import('./pages/admin/AdminSeo'), 'admin-seo');
 const AdminInventoryImport = lazyWithRetry(() => import('./pages/admin/AdminInventoryImport'), 'admin-inventory-import');
+const AdminInventory = lazyWithRetry(() => import('./pages/admin/AdminInventory'), 'admin-inventory');
 const RequestModel = lazyWithRetry(() => import('./pages/RequestModel'), 'request-model');
 const Contact = lazyWithRetry(() => import('./pages/Contact'), 'contact');
 const EmailUnsubscribe = lazyWithRetry(() => import('./pages/EmailUnsubscribe'), 'email-unsubscribe');
@@ -98,6 +99,7 @@ const AppContent = () => {
                 <Route path="products" element={<AdminProducts />} />
                 <Route path="categories" element={<AdminCategories />} />
                 <Route path="inventory-import" element={<AdminInventoryImport />} />
+                <Route path="inventory" element={<AdminInventory />} />
                 <Route path="variants" element={<AdminMaterials />} />
                 <Route path="materials" element={<Navigate to="/admin/variants" replace />} />
                 <Route path="orders" element={<AdminOrders />} />

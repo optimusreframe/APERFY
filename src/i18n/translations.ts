@@ -126,6 +126,7 @@ export const translations = {
         items: {
           dashboard: 'Dashboard',
           products: 'Products',
+          inventory: 'Inventory',
           categories: 'Categories',
           inventoryImport: 'Inventory Import',
           variants: 'Variants',
@@ -551,6 +552,7 @@ export const translations = {
         items: {
           dashboard: 'Panel',
           products: 'Productos',
+          inventory: 'Inventario',
           categories: 'Categorías',
           inventoryImport: 'Importar Inventario',
           variants: 'Variantes',

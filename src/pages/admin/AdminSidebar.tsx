@@ -1,4 +1,4 @@
-import { LayoutDashboard, Package, Tags, Layers, LogOut, ClipboardList, MessageSquare, CreditCard, Truck, ScrollText, Percent, FlaskConical, Settings2, FileUp, LayoutTemplate, BellRing, DollarSign, MessageCircleQuestion, PanelsTopLeft, SearchCheck } from 'lucide-react';
+import { LayoutDashboard, Package, Tags, Layers, LogOut, ClipboardList, MessageSquare, CreditCard, Truck, ScrollText, Percent, FlaskConical, Settings2, FileUp, LayoutTemplate, BellRing, DollarSign, MessageCircleQuestion, PanelsTopLeft, SearchCheck, Boxes } from 'lucide-react';
 import { NavLink } from '@/components/NavLink';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/i18n/LanguageContext';
@@ -26,6 +26,7 @@ const groups = [
     label: 'catalog',
     items: [
       { key: 'products', url: '/admin/products', icon: Package },
+      { key: 'inventory', url: '/admin/inventory', icon: Boxes },
       { key: 'categories', url: '/admin/categories', icon: Tags },
       { key: 'inventoryImport', url: '/admin/inventory-import', icon: FileUp },
       { key: 'variants', url: '/admin/variants', icon: Layers },

@@ -16,6 +16,7 @@ const AUTO_RATE_SOURCES = ['bcv', 'laslucas', 'binance'] as const;
 const routeLabels: Record<string, string> = {
   '/admin': 'dashboard',
   '/admin/products': 'products',
+  '/admin/inventory': 'inventory',
   '/admin/categories': 'categories',
   '/admin/inventory-import': 'inventoryImport',
   '/admin/variants': 'variants',
