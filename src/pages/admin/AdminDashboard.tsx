@@ -82,9 +82,9 @@ export default function AdminDashboard() {
   const { data: capital, isLoading: loadingCapital } = useQuery({
     queryKey: ['admin-inventory-capital'],
     queryFn: async () => {
-      const { data, error } = await supabase.from('products').select('base_price, stock_quantity, inventory_enabled');
+      const { data, error } = await supabase.from('products').select('cost_price, stock_quantity, inventory_enabled');
       if (error) throw error;
-      return (data || []).reduce((sum, product) => sum + (product.inventory_enabled ? Math.max(0, Number(product.base_price || 0)) * Math.max(0, Number(product.stock_quantity || 0)) : 0), 0);
+      return (data || []).reduce((sum, product) => sum + (product.inventory_enabled && product.cost_price !== null ? Math.max(0, Number(product.cost_price || 0)) * Math.max(0, Number(product.stock_quantity || 0)) : 0), 0);
     },
     staleTime: 30_000,
   });

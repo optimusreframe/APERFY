@@ -1059,6 +1059,7 @@ export type Database = {
           venezuela_markup_percent?: number | null
           category_id: string | null
           condition_status: string
+          cost_price: number | null
           created_at: string
           description_en: string | null
           description_es: string | null
@@ -1090,6 +1091,7 @@ export type Database = {
           venezuela_markup_percent?: number | null
           category_id?: string | null
           condition_status?: string
+          cost_price?: number | null
           created_at?: string
           description_en?: string | null
           description_es?: string | null
@@ -1121,6 +1123,7 @@ export type Database = {
           venezuela_markup_percent?: number | null
           category_id?: string | null
           condition_status?: string
+          cost_price?: number | null
           created_at?: string
           description_en?: string | null
           description_es?: string | null
